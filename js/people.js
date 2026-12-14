@@ -61,12 +61,23 @@ function armsByShape(g) {
   const pts = [], v = new THREE.Vector3();
   for (const m of meshes) { const P = m.geometry.attributes.position; for (let i = 0; i < P.count; i++) pts.push(v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld).clone()); }
   const y0 = box.min.y;
-  // body width: the widest point at belly height (the arms are higher up, so they don't count here)
-  let half = 0; for (const p of pts) { const h = (p.y - y0) / H; if (h > 0.45 && h < 0.58) half = Math.max(half, Math.abs(across(p))); }
-  if (!half) return;
-  // shoulder height: the average height of points far out past the body in its upper half (only straight-out arms reach there)
-  let sy = 0, n = 0; for (const p of pts) { if (Math.abs(across(p)) > half * 2 && p.y > y0 + H * 0.5) { sy += p.y; n++; } }
-  if (!n) return; sy /= n;
+  // body width: at each of several belly heights take the widest point, then use the middle value of those.
+  // (One wide spot, like a jacket hem or a flared coat, can't fool the middle value.)
+  const bands = [];
+  for (let k = 0; k < 5; k++) {
+    let m = 0, cnt = 0; const lo = 0.40 + k * 0.05;
+    for (const p of pts) { const h = (p.y - y0) / H; if (h >= lo && h < lo + 0.05) { m = Math.max(m, Math.abs(across(p))); cnt++; } }
+    if (cnt >= 3 && m > 0.02 * H) bands.push(m);
+  }
+  if (!bands.length) return;
+  bands.sort((a, b) => a - b); const half = bands[Math.floor((bands.length - 1) / 2)];   // the middle one (with two, the narrower)
+  // the arms: points far out past the body in its upper half, in a flat band around the farthest-out point (the fingertips).
+  const far = pts.filter(p => Math.abs(across(p)) > half * 2 && p.y > y0 + H * 0.5);
+  if (!far.length) return;
+  const tip = far.reduce((a, p) => Math.abs(across(p)) > Math.abs(across(a)) ? p : a);
+  const arm = far.filter(p => Math.abs(p.y - tip.y) < H * 0.1);
+  if (arm.length < far.length * 0.6) return;   // most far-out points aren't in a flat band: a cape or wings, not arms
+  const sy = arm.reduce((t, p) => t + p.y, 0) / arm.length;   // shoulder height: the middle of the arms
   const px = half * 0.9, ramp = half * 0.35, low = sy - H * 0.07, high = sy + H * 0.06;   // shoulder joint just inside the body edge; only bend the arm's height band
   const bend = (p, nrm) => {
     const s = across(p), side = Math.sign(s), d = Math.abs(s);
