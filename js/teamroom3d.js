@@ -85,7 +85,7 @@ export function mountTeamRoom(host, opts) {
     if (!path || !opts.url) return;   // no model for this brawler (or you): just the empty pod
     try {
       const g = (await loader.loadAsync(await opts.url(path))).scene;
-      restArms(g);   // T-posed models: lower their arms to their sides (this also poses the skeleton)
+      restArms(g, m.id);   // T-posed models: lower their arms to their sides (this also poses the skeleton)
       const box = new THREE.Box3().setFromObject(g, true), size = box.getSize(new THREE.Vector3());
       const k = 1.9 / size.y; g.scale.setScalar(k);
       g.position.set(0, 1.18 - box.min.y * k, 0.25);   // feet on the seat cushion, a step toward the open side

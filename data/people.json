@@ -35,7 +35,7 @@
  "people": {
   "dan": { "name": "Dan", "model": "characters/standins/Dan Kuso - Classic - Standin.glb" },
   "runo": { "name": "Runo", "model": "characters/standins/Runo Misaki - Classic - Standin.glb" },
-  "marucho": { "name": "Marucho", "model": "characters/standins/Marucho Marukura - Classic - Standin.glb" },
+  "marucho": { "name": "Marucho", "model": "characters/standins/Marucho Marukura - Classic - Standin.glb", "arms": { "body": 0.10, "shoulder": 0.55 } },
   "julie": { "name": "Julie", "model": "characters/standins/Julie Makimoto - Classic - Standin.glb" },
   "shun": { "name": "Shun", "model": "characters/standins/Shun Kazami - Classic - Standin.glb" },
   "akira": { "name": "Akira", "model": "characters/standins/Akira - Classic - Standin.glb" },
