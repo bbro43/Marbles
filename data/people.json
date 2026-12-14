@@ -40,7 +40,7 @@
   "shun": { "name": "Shun", "model": "characters/standins/Shun Kazami - Classic - Standin.glb" },
   "akira": { "name": "Akira", "model": "characters/standins/Akira - Classic - Standin.glb" },
   "shuji": { "name": "Shuji", "model": "characters/standins/Shuji - Classic - Standin.glb" },
-  "jenny": { "name": "Jenny", "model": "characters/standins/Jenny - Classic - Standin.glb" },
+  "jenny": { "name": "Jenny", "model": "characters/standins/Jenny - Classic - Standin.glb", "arms": { "keep": ["chara16_5"] } },
   "jewls": { "name": "Jewls", "model": "characters/standins/Jewls - Classic - Standin.glb" },
   "billy": { "name": "Billy", "model": "characters/standins/Billy Gilbert - Classic - Standin.glb" },
   "komba": { "name": "Komba", "model": "characters/standins/Komba O'Charlie - Classic - Standin.glb" },

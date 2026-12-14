@@ -60,7 +60,7 @@ function armsByShape(g, hint) {
   const across = p => wideX ? p.x - c.x : p.z - c.z;           // sideways distance from the middle (+ one side, - the other)
   const depth = p => wideX ? p.z - c.z : p.x - c.x;            // front-to-back
   const pts = [], v = new THREE.Vector3();
-  for (const m of meshes) { const P = m.geometry.attributes.position; for (let i = 0; i < P.count; i++) pts.push(v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld).clone()); }
+  meshes.forEach((m, mi) => { const P = m.geometry.attributes.position; for (let i = 0; i < P.count; i++) { const q = v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld).clone(); q.mi = mi; pts.push(q); } });   // mi: which piece the point belongs to
   const y0 = box.min.y;
   // body width: at each of several belly heights take the widest point, then use the middle value of those.
   // (One wide spot, like a jacket hem or a flared coat, can't fool the middle value.)
@@ -70,11 +70,11 @@ function armsByShape(g, hint) {
     for (const p of pts) { const h = (p.y - y0) / H; if (h >= lo && h < lo + 0.05) { m = Math.max(m, Math.abs(across(p))); cnt++; } }
     if (cnt >= 3 && m > 0.02 * H) bands.push(m);
   }
-  if (!bands.length && !hint) return;
-  bands.sort((a, b) => a - b); const half = hint ? hint.body * H : bands[Math.floor((bands.length - 1) / 2)];   // the middle one (with two, the narrower)
+  if (!bands.length && !hint?.body) return;
+  bands.sort((a, b) => a - b); const half = hint?.body ? hint.body * H : bands[Math.floor((bands.length - 1) / 2)];   // the middle one (with two, the narrower)
   // the arms: points far out past the body in its upper half, in a flat band around the farthest-out point (the fingertips).
   let sy;
-  if (hint) sy = y0 + hint.shoulder * H;   // hand-set: trust it
+  if (hint?.shoulder) sy = y0 + hint.shoulder * H;   // hand-set: trust it
   else {
     let far = pts.filter(p => Math.abs(across(p)) > half * 2 && p.y > y0 + H * 0.5);
     if (!far.length) far = pts.filter(p => Math.abs(across(p)) > half * 1.7 && p.y > y0 + H * 0.5);   // a broad body (Shuji): arms reach a bit less far past it
@@ -86,15 +86,22 @@ function armsByShape(g, hint) {
     sy = arm.reduce((t, p) => t + p.y, 0) / arm.length;   // shoulder height: the middle of the arms
   }
   const px = half * 0.9, ramp = half * 0.35, low = sy - H * 0.07, high = sy + H * 0.06;   // shoulder joint just inside the body edge; only bend the arm's height band
+  // pieces to ignore when measuring the elbow: hair and heads (mostly above the shoulders), so a side ponytail (Jenny) isn't taken for an arm
+  const above = meshes.map(() => 0), all = meshes.map(() => 0);
+  for (const p of pts) { all[p.mi]++; if (p.y > high) above[p.mi]++; }
+  const headPiece = meshes.map((m, i) => above[i] > all[i] * 0.5);
+  const keepPiece = meshes.map(m => (hint?.keep || []).includes(m.name));   // hand-set: pieces to leave exactly as they are (Jenny's ponytail)
+  const onArm = p => !headPiece[p.mi];
   // bent elbows (upper arm out, forearm pointing forward or back): measure each side so step 1 can straighten it
   const elbows = [1, -1].map(side => {
-    const A = pts.filter(p => Math.sign(across(p)) === side && Math.abs(across(p)) > half * 1.2 && p.y >= low && p.y <= high);
+    const A = pts.filter(p => Math.sign(across(p)) === side && Math.abs(across(p)) > half * 1.2 && p.y >= low && p.y <= high && onArm(p));
     if (A.length < 6) return null;
     const reach = Math.max(...A.map(p => Math.abs(across(p))));
     const tz = A.filter(p => Math.abs(across(p)) > reach - H * 0.03).map(depth), tmin = Math.min(...tz), tmax = Math.max(...tz);   // the arm's outer end, front to back
-    const innerMax = hint ? half * 1.3 : half * 1.2 + (reach - half * 1.2) * 0.5;   // hand-set short arms: sample right at the shoulder
-    const inner = (hint ? pts.filter(p => Math.sign(across(p)) === side && Math.abs(across(p)) > half && p.y >= low && p.y <= high) : A).filter(p => Math.abs(across(p)) < innerMax && depth(p) > tmin - H * 0.02 && depth(p) < tmax + H * 0.02).map(depth).sort((a, b) => a - b);   // upper arm only (not hair hanging behind it)
-    if (!inner.length) return null;
+    const innerMax = hint?.body ? half * 1.3 : half * 1.2 + (reach - half * 1.2) * 0.5;   // hand-set short arms: sample right at the shoulder
+    let inner = (hint?.body ? pts.filter(p => Math.sign(across(p)) === side && Math.abs(across(p)) > half && p.y >= low && p.y <= high && onArm(p)) : A).filter(p => Math.abs(across(p)) < innerMax && depth(p) > tmin - H * 0.02 && depth(p) < tmax + H * 0.02).map(depth).sort((a, b) => a - b);   // upper arm only (not hair hanging behind it)
+    if (!inner.length) inner.push(...pts.filter(p => Math.sign(across(p)) === side && Math.abs(across(p)) > px && Math.abs(across(p)) < innerMax && p.y >= low && p.y <= high && onArm(p)).map(depth).sort((a, b) => a - b));   // a very simple arm (Jenny) has no points mid-way: sample at the shoulder end
+    if (!inner.length) return { side, missing: true, reach };   // couldn't read this side: borrow the other side's numbers below
     const zc = inner[Math.floor(inner.length / 2)];                     // the upper arm's front-to-back middle
     const zs = A.map(depth), zmax = Math.max(...zs), zmin = Math.min(...zs);
     const fwd = zmax - zc > zc - zmin ? 1 : -1, ext = Math.max(zmax - zc, zc - zmin);
@@ -102,11 +109,14 @@ function armsByShape(g, hint) {
     const r = Math.max(H * 0.02, Math.min(H * 0.06, fwd > 0 ? zc - zmin : zmax - zc));   // capped: a thick arm (Marucho) mustn't make the elbow zone reach the shoulder     // arm thickness (half)
     return { side, e: reach - r, zc, fwd, r };
   });
-  const minE = hint ? half * 1.05 : -Infinity;
+  // a side that couldn't be read borrows the other side's front-to-back numbers (the models are mirror images)
+  for (const k of [0, 1]) { const E = elbows[k], O = elbows[1 - k];
+    if (E?.missing) elbows[k] = O && !O.missing ? { side: E.side, e: E.reach - O.r, zc: O.zc, fwd: O.fwd, r: O.r } : null; }
+  const minE = hint?.body ? half * 1.05 : -Infinity;
   const straighten = (p, nrm) => {
     const s = across(p), E = elbows[s > 0 ? 0 : 1];
     if (!E || p.y < low || p.y > high || Math.abs(s) < half) return;
-    const dz = (depth(p) - E.zc) * E.fwd, w = sstep(0, E.r, dz) * sstep(Math.max(E.e - 2 * E.r, minE), Math.max(E.e - E.r, minE + H * 0.01), Math.abs(s));   // with hand-set short arms, the elbow zone never reaches back to the shoulder   // only the forearm, easing in at the elbow
+    const dz = (depth(p) - E.zc) * E.fwd, w = sstep(0, E.r, dz) * sstep(Math.max(E.e - 2 * E.r - Math.max(0, dz - E.r), minE), Math.max(E.e - E.r - Math.max(0, dz - E.r), minE + H * 0.01), Math.abs(s));   // points far out front are forearm for sure, so the zone reaches further in for them   // with hand-set short arms, the elbow zone never reaches back to the shoulder   // only the forearm, easing in at the elbow
     if (!w) return;
     const phi = Math.PI / 2 * E.side * E.fwd * w, cs = Math.cos(phi), sn = Math.sin(phi);
     const a0 = s - E.side * E.e, d0 = depth(p) - E.zc;                 // relative to the elbow
@@ -126,7 +136,15 @@ function armsByShape(g, hint) {
     p.y = sy + ny;
     if (nrm) { const a = wideX ? nrm.x : nrm.z, b = nrm.y; const na = a * cs - b * sn, nb = a * sn + b * cs; if (wideX) nrm.x = na; else nrm.z = na; nrm.y = nb; }
   };
-  for (const m of meshes) {
+  // sleeves hanging under a straight-out arm (Ace): move each sleeve point along with the spot on the arm right above it
+  const hangMove = p => {
+    const s = across(p), side = Math.sign(s);
+    if (elbows[side > 0 ? 0 : 1] || p.y >= low || p.y < sy - H * 0.3 || Math.abs(s) < half * 1.5) return;
+    const a = new THREE.Vector3(); setAD(a, c, wideX, s, depth(p)); a.y = sy;   // the arm spot above it
+    const b = a.clone(); bend(b, null);
+    p.add(b.sub(a));
+  };
+  meshes.forEach((m, mi) => {
     m.geometry = m.geometry.clone();   // two pieces can share one shape (a left and right copy): give each its own before bending
     const P = m.geometry.attributes.position, N = m.geometry.attributes.normal, inv = m.matrixWorld.clone().invert();
     const nm = new THREE.Matrix3().getNormalMatrix(m.matrixWorld), ninv = new THREE.Matrix3().getNormalMatrix(inv);
@@ -134,14 +152,17 @@ function armsByShape(g, hint) {
     for (let i = 0; i < P.count; i++) {
       p.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld);
       if (N) q.fromBufferAttribute(N, i).applyMatrix3(nm);
-      straighten(p, N ? q : null);   // step 1: straighten a bent elbow into a plain T
-      bend(p, N ? q : null);         // step 2: lower the arm at the shoulder
+      if (!keepPiece[mi]) {            // a hand-set piece (Jenny's ponytail) stays as it is
+        straighten(p, N ? q : null);   // step 1: straighten a bent elbow into a plain T
+        hangMove(p);                   // a hanging sleeve follows the arm above it
+        bend(p, N ? q : null);         // step 2: lower the arm at the shoulder
+      }
       p.applyMatrix4(inv); P.setXYZ(i, p.x, p.y, p.z);
       if (N) { q.applyMatrix3(ninv).normalize(); N.setXYZ(i, q.x, q.y, q.z); }
     }
     P.needsUpdate = true; if (N) N.needsUpdate = true;
     m.geometry.computeBoundingBox(); m.geometry.computeBoundingSphere();
-  }
+  });
 }
 
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };   // 0 below a, 1 above b, smooth between
