@@ -56,8 +56,8 @@ function armsByShape(g) {
   const meshes = []; g.traverse(o => { if (o.isMesh) meshes.push(o); });
   const box = new THREE.Box3().setFromObject(g), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
   const H = size.y, wideX = size.x >= size.z;                  // arms run along the wider side
-  if (Math.max(size.x, size.z) / H < 0.7) return;              // not a T-pose (arms already down)
   const across = p => wideX ? p.x - c.x : p.z - c.z;           // sideways distance from the middle (+ one side, - the other)
+  const depth = p => wideX ? p.z - c.z : p.x - c.x;            // front-to-back
   const pts = [], v = new THREE.Vector3();
   for (const m of meshes) { const P = m.geometry.attributes.position; for (let i = 0; i < P.count; i++) pts.push(v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld).clone()); }
   const y0 = box.min.y;
@@ -72,13 +72,41 @@ function armsByShape(g) {
   if (!bands.length) return;
   bands.sort((a, b) => a - b); const half = bands[Math.floor((bands.length - 1) / 2)];   // the middle one (with two, the narrower)
   // the arms: points far out past the body in its upper half, in a flat band around the farthest-out point (the fingertips).
-  const far = pts.filter(p => Math.abs(across(p)) > half * 2 && p.y > y0 + H * 0.5);
+  let far = pts.filter(p => Math.abs(across(p)) > half * 2 && p.y > y0 + H * 0.5);
+  if (!far.length) far = pts.filter(p => Math.abs(across(p)) > half * 1.7 && p.y > y0 + H * 0.5);   // a broad body (Shuji): arms reach a bit less far past it
   if (!far.length) return;
   const tip = far.reduce((a, p) => Math.abs(across(p)) > Math.abs(across(a)) ? p : a);
   const arm = far.filter(p => Math.abs(p.y - tip.y) < H * 0.1);
   if (arm.length < far.length * 0.6) return;   // most far-out points aren't in a flat band: a cape or wings, not arms
+  { const ys = arm.map(p => p.y).sort((a, b) => a - b); if (ys[Math.floor(ys.length * 0.9)] - ys[Math.floor(ys.length * 0.1)] > H * 0.1) return; }   // a sloping arm (already relaxed): leave it
   const sy = arm.reduce((t, p) => t + p.y, 0) / arm.length;   // shoulder height: the middle of the arms
   const px = half * 0.9, ramp = half * 0.35, low = sy - H * 0.07, high = sy + H * 0.06;   // shoulder joint just inside the body edge; only bend the arm's height band
+  // bent elbows (upper arm out, forearm pointing forward or back): measure each side so step 1 can straighten it
+  const elbows = [1, -1].map(side => {
+    const A = pts.filter(p => Math.sign(across(p)) === side && Math.abs(across(p)) > half * 1.2 && p.y >= low && p.y <= high);
+    if (A.length < 6) return null;
+    const reach = Math.max(...A.map(p => Math.abs(across(p))));
+    const tz = A.filter(p => Math.abs(across(p)) > reach - H * 0.03).map(depth), tmin = Math.min(...tz), tmax = Math.max(...tz);   // the arm's outer end, front to back
+    const inner = A.filter(p => Math.abs(across(p)) < half * 1.2 + (reach - half * 1.2) * 0.5 && depth(p) > tmin - H * 0.02 && depth(p) < tmax + H * 0.02).map(depth).sort((a, b) => a - b);   // upper arm only (not hair hanging behind it)
+    if (!inner.length) return null;
+    const zc = inner[Math.floor(inner.length / 2)];                     // the upper arm's front-to-back middle
+    const zs = A.map(depth), zmax = Math.max(...zs), zmin = Math.min(...zs);
+    const fwd = zmax - zc > zc - zmin ? 1 : -1, ext = Math.max(zmax - zc, zc - zmin);
+    if (ext < (reach - half) * 0.5) return null;                       // forearm isn't sticking out: the arm is already straight
+    const r = Math.max(H * 0.02, fwd > 0 ? zc - zmin : zmax - zc);     // arm thickness (half)
+    return { side, e: reach - r, zc, fwd, r };
+  });
+  const straighten = (p, nrm) => {
+    const s = across(p), E = elbows[s > 0 ? 0 : 1];
+    if (!E || p.y < low || p.y > high || Math.abs(s) < half) return;
+    const dz = (depth(p) - E.zc) * E.fwd, w = sstep(0, E.r, dz) * sstep(E.e - 2 * E.r, E.e - E.r, Math.abs(s));   // only the forearm, easing in at the elbow
+    if (!w) return;
+    const phi = Math.PI / 2 * E.side * E.fwd * w, cs = Math.cos(phi), sn = Math.sin(phi);
+    const a0 = s - E.side * E.e, d0 = depth(p) - E.zc;                 // relative to the elbow
+    const a1 = a0 * cs + d0 * sn, d1 = -a0 * sn + d0 * cs;
+    setAD(p, c, wideX, E.side * E.e + a1, E.zc + d1);
+    if (nrm) { const na = wideX ? nrm.x : nrm.z, nd = wideX ? nrm.z : nrm.x; const ra = na * cs + nd * sn, rd = -na * sn + nd * cs; if (wideX) { nrm.x = ra; nrm.z = rd; } else { nrm.z = ra; nrm.x = rd; } }
+  };
   const bend = (p, nrm) => {
     const s = across(p), side = Math.sign(s), d = Math.abs(s);
     if (d <= px || p.y < low || p.y > high) return;
@@ -99,7 +127,8 @@ function armsByShape(g) {
     for (let i = 0; i < P.count; i++) {
       p.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld);
       if (N) q.fromBufferAttribute(N, i).applyMatrix3(nm);
-      bend(p, N ? q : null);
+      straighten(p, N ? q : null);   // step 1: straighten a bent elbow into a plain T
+      bend(p, N ? q : null);         // step 2: lower the arm at the shoulder
       p.applyMatrix4(inv); P.setXYZ(i, p.x, p.y, p.z);
       if (N) { q.applyMatrix3(ninv).normalize(); N.setXYZ(i, q.x, q.y, q.z); }
     }
@@ -107,3 +136,7 @@ function armsByShape(g) {
     m.geometry.computeBoundingBox(); m.geometry.computeBoundingSphere();
   }
 }
+
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };   // 0 below a, 1 above b, smooth between
+// set a point's sideways and front-to-back position (measured from the middle c)
+function setAD(p, c, wideX, a, d) { if (wideX) { p.x = c.x + a; p.z = c.z + d; } else { p.z = c.z + a; p.x = c.x + d; } }
