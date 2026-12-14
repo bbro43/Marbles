@@ -3,7 +3,7 @@
 // landmark buildings you tap to visit, and filler buildings around the rings.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { modelFor } from './people.js';
+import { modelFor, restArms } from './people.js';
 
 const R = 100;                       // island radius
 const SKY = {                        // by time slot
@@ -340,7 +340,7 @@ export function mountCommons(host, opts) {
       if (!path || !opts.url) return;                 // not in people.json, or set to null
       try {
         const g = (await loader.loadAsync(await opts.url(path))).scene;
-        g.updateMatrixWorld(true); g.traverse(o => { if (o.isSkinnedMesh) o.skeleton.update(); });   // pose the skeleton before measuring
+        restArms(g);   // T-posed models: lower their arms to their sides (this also poses the skeleton)   // pose the skeleton before measuring
         const size = new THREE.Box3().setFromObject(g, true).getSize(new THREE.Vector3());
         g.scale.setScalar(2 / size.y);                // everyone about 2 units tall (a building floor is 3)
         const side = (i - (ids.length - 1) / 2) * 2.2;   // spread out in a row, side by side

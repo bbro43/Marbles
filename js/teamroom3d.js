@@ -3,7 +3,7 @@
 // Built from our own simple shapes.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { modelFor } from './people.js';
+import { modelFor, restArms } from './people.js';
 
 const R = 15, H = 9;   // room radius and height
 const POD_COLORS = [0x39b6ff, 0xf2a33a, 0x6be08f, 0xe07aa8, 0xb48cff, 0xff6b6b];
@@ -85,7 +85,7 @@ export function mountTeamRoom(host, opts) {
     if (!path || !opts.url) return;   // no model for this brawler (or you): just the empty pod
     try {
       const g = (await loader.loadAsync(await opts.url(path))).scene;
-      g.updateMatrixWorld(true); g.traverse(o => { if (o.isSkinnedMesh) o.skeleton.update(); });
+      restArms(g);   // T-posed models: lower their arms to their sides (this also poses the skeleton)
       const box = new THREE.Box3().setFromObject(g, true), size = box.getSize(new THREE.Vector3());
       const k = 1.9 / size.y; g.scale.setScalar(k);
       g.position.set(0, 1.18 - box.min.y * k, 0.25);   // feet on the seat cushion, a step toward the open side

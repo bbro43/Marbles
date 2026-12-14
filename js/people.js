@@ -1,6 +1,7 @@
 // Who looks like what in The Commons, the team rooms and story scenes.
 // The list lives in data/people.json so Billy can edit it without touching code:
 // each brawler's id → { name, model }. A model of null means that brawler isn't shown.
+import * as THREE from 'three';
 let PEOPLE = null;
 
 export async function loadPeople() {
@@ -11,4 +12,87 @@ export async function loadPeople() {
 // the model file for one brawler, or null (not in the list, or set to null)
 export async function modelFor(id) {
   return (await loadPeople())[id]?.model || null;
+}
+
+// restArms(model): if a model stands in a T-pose (arms straight out), lower its arms to the sides.
+// Call it right after loading, before measuring the model. The model files are never changed; this happens in memory.
+// Two kinds of models:
+//  - with a skeleton (our own characters, Bip01 bones): turn each upper-arm bone so the arm points down.
+//  - one solid mesh (the stand-ins): find the arms by shape and bend those points down around the shoulder.
+const DOWN = 80 * Math.PI / 180;   // how far to lower a straight-out arm (90 would be flat against the side; 80 leaves a little gap)
+export function restArms(g) {
+  g.updateMatrixWorld(true);
+  let skel = false;
+  g.traverse(o => { if (o.isSkinnedMesh) skel = true; });
+  if (skel) armsByBones(g); else armsByShape(g);
+  g.updateMatrixWorld(true);
+  g.traverse(o => { if (o.isSkinnedMesh) o.skeleton.update(); });
+}
+
+function armsByBones(g) {
+  const done = new Set();
+  g.traverse(o => {
+    if (!o.isSkinnedMesh) return;
+    for (const bone of o.skeleton.bones) {
+      if (done.has(bone) || !/upper.?arm/i.test(bone.name)) continue;
+      done.add(bone);
+      const elbow = bone.children.find(c => c.isBone); if (!elbow) continue;
+      const a = bone.getWorldPosition(new THREE.Vector3()), b = elbow.getWorldPosition(new THREE.Vector3());
+      const dir = b.sub(a).normalize();
+      if (dir.y < -0.6) continue;                                   // already pointing down: leave it
+      const out = new THREE.Vector3(dir.x, 0, dir.z).normalize();   // which way this arm sticks out
+      const want = out.multiplyScalar(Math.sin(Math.PI / 2 - DOWN)).add(new THREE.Vector3(0, -Math.cos(Math.PI / 2 - DOWN), 0)).normalize();
+      const turn = new THREE.Quaternion().setFromUnitVectors(dir, want);   // the turn, in world space
+      // turn the bone in world space, then convert back to its own (local) rotation
+      const pw = bone.parent.getWorldQuaternion(new THREE.Quaternion()), bw = bone.getWorldQuaternion(new THREE.Quaternion());
+      bone.quaternion.copy(pw.invert().multiply(turn.multiply(bw)));
+      bone.updateMatrixWorld(true);
+    }
+  });
+}
+
+function armsByShape(g) {
+  // gather every point of the model in one shared space
+  const meshes = []; g.traverse(o => { if (o.isMesh) meshes.push(o); });
+  const box = new THREE.Box3().setFromObject(g), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const H = size.y, wideX = size.x >= size.z;                  // arms run along the wider side
+  if (Math.max(size.x, size.z) / H < 0.7) return;              // not a T-pose (arms already down)
+  const across = p => wideX ? p.x - c.x : p.z - c.z;           // sideways distance from the middle (+ one side, - the other)
+  const pts = [], v = new THREE.Vector3();
+  for (const m of meshes) { const P = m.geometry.attributes.position; for (let i = 0; i < P.count; i++) pts.push(v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld).clone()); }
+  const y0 = box.min.y;
+  // body width: the widest point at belly height (the arms are higher up, so they don't count here)
+  let half = 0; for (const p of pts) { const h = (p.y - y0) / H; if (h > 0.45 && h < 0.58) half = Math.max(half, Math.abs(across(p))); }
+  if (!half) return;
+  // shoulder height: the average height of points far out past the body in its upper half (only straight-out arms reach there)
+  let sy = 0, n = 0; for (const p of pts) { if (Math.abs(across(p)) > half * 2 && p.y > y0 + H * 0.5) { sy += p.y; n++; } }
+  if (!n) return; sy /= n;
+  const px = half * 0.9, ramp = half * 0.35, low = sy - H * 0.07, high = sy + H * 0.06;   // shoulder joint just inside the body edge; only bend the arm's height band
+  const bend = (p, nrm) => {
+    const s = across(p), side = Math.sign(s), d = Math.abs(s);
+    if (d <= px || p.y < low || p.y > high) return;
+    const t = Math.min(1, (d - px) / ramp), w = t * t * (3 - 2 * t);   // eases in from the armpit so the seam doesn't tear
+    const ang = -side * DOWN * w;                                      // swing down toward that side
+    const cs = Math.cos(ang), sn = Math.sin(ang);
+    const rx = s - side * px, ry = p.y - sy;                           // relative to the shoulder joint
+    const nx = rx * cs - ry * sn, ny = rx * sn + ry * cs;
+    if (wideX) p.x = c.x + side * px + nx; else p.z = c.z + side * px + nx;
+    p.y = sy + ny;
+    if (nrm) { const a = wideX ? nrm.x : nrm.z, b = nrm.y; const na = a * cs - b * sn, nb = a * sn + b * cs; if (wideX) nrm.x = na; else nrm.z = na; nrm.y = nb; }
+  };
+  for (const m of meshes) {
+    m.geometry = m.geometry.clone();   // two pieces can share one shape (a left and right copy): give each its own before bending
+    const P = m.geometry.attributes.position, N = m.geometry.attributes.normal, inv = m.matrixWorld.clone().invert();
+    const nm = new THREE.Matrix3().getNormalMatrix(m.matrixWorld), ninv = new THREE.Matrix3().getNormalMatrix(inv);
+    const p = new THREE.Vector3(), q = new THREE.Vector3();
+    for (let i = 0; i < P.count; i++) {
+      p.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld);
+      if (N) q.fromBufferAttribute(N, i).applyMatrix3(nm);
+      bend(p, N ? q : null);
+      p.applyMatrix4(inv); P.setXYZ(i, p.x, p.y, p.z);
+      if (N) { q.applyMatrix3(ninv).normalize(); N.setXYZ(i, q.x, q.y, q.z); }
+    }
+    P.needsUpdate = true; if (N) N.needsUpdate = true;
+    m.geometry.computeBoundingBox(); m.geometry.computeBoundingSphere();
+  }
 }
